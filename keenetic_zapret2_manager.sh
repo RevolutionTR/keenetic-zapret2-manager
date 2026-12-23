@@ -37,7 +37,7 @@
 # -------------------------------------------------------------------
 SCRIPT_NAME="keenetic_zapret2_manager.sh"
 # Version scheme: vYY.M.D[.N]  (YY=year, M=month, D=day, N=daily revision)
-SCRIPT_VERSION="v26.11.19"
+SCRIPT_VERSION="v26.12.23"
 SCRIPT_REPO="https://github.com/RevolutionTR/keenetic-zapret2-manager"
 KZM2_SCRIPT_PATH="/opt/lib/opkg/keenetic_zapret2_manager.sh"
 SCRIPT_AUTHOR="RevolutionTR"
@@ -3775,9 +3775,35 @@ kzm2_load_zapret2_kmods() {
     ipset destroy _kzm2_bmp_test 2>/dev/null
     return 0
 }
+# Init scriptteki modul kontrollerini cekirdege gomulu modulleri de gorecek hale getirir
+# KeeneticOS 5.2+ bazi netfilter modullerini cekirdege gomulu getiriyor; gomulu ozellik
+# lsmod'da ve /lib/modules altinda gorunmez. Mayis 2026 sablonu (isaretsiz) xt_multiport,
+# xt_connbytes ve xt_NFQUEUE'yu, sonraki sablon yalniz xt_NFQUEUE'yu lsmod + insmod ile
+# ariyor, bulamazsa "aborting" ile cikip Zapret2'yi baslatmiyordu.
+# /proc/net/ip_tables_matches ve ip_tables_targets gomulu olanlari da listeler.
+# Blok kurulumda bir kez yazildigi icin guncellemeyle yenilenmez; burada yerinde duzeltilir.
+kzm2_kmod_block_migrate() {
+    local _f _t
+    for _f in /opt/zapret2/init.d/sysv/zapret2.real /opt/zapret2/init.d/sysv/zapret2; do
+        [ -f "$_f" ] || continue
+        grep -q 'if lsmod | grep "xt_[A-Za-z]* " &> /dev/null ;  then$' "$_f" 2>/dev/null || continue
+        _t="${_f}.kzm2tmp"
+        sed -e 's#\(if lsmod | grep "xt_multiport " &> /dev/null\) ;  then$#\1 || grep -qw multiport /proc/net/ip_tables_matches 2>/dev/null ;  then#' \
+            -e 's#\(if lsmod | grep "xt_connbytes " &> /dev/null\) ;  then$#\1 || grep -qw connbytes /proc/net/ip_tables_matches 2>/dev/null ;  then#' \
+            -e 's#\(if lsmod | grep "xt_NFQUEUE " &> /dev/null\) ;  then$#\1 || grep -qw NFQUEUE /proc/net/ip_tables_targets 2>/dev/null ;  then#' \
+            "$_f" > "$_t" 2>/dev/null \
+            && grep -q "/proc/net/ip_tables_" "$_t" 2>/dev/null \
+            && [ "$(wc -l < "$_t")" -eq "$(wc -l < "$_f")" ] \
+            && chmod 755 "$_t" 2>/dev/null \
+            && mv -f "$_t" "$_f" 2>/dev/null
+        rm -f "$_t" 2>/dev/null
+    done
+    return 0
+}
 update_kernel_module_config() {
     # Idempotent kontrol — zaten eklenmisse tekrar ekleme
     if grep -q "KZM2_KERNEL_MODULES_BEGIN" /opt/zapret2/init.d/sysv/zapret2 2>/dev/null; then
+        kzm2_kmod_block_migrate
         echo "$(T TXT_KERN_MOD_OK)"
         return 0
     fi
@@ -3794,7 +3820,7 @@ update_kernel_module_config() {
             print "        insmod /lib/modules/$(uname -r)/${_m}.ko &> /dev/null || modprobe \"${_m}\" &> /dev/null || true"
             print "    done"
             print ""
-            print "    if lsmod | grep \"xt_NFQUEUE \" &> /dev/null ;  then"
+            print "    if lsmod | grep \"xt_NFQUEUE \" &> /dev/null || grep -qw NFQUEUE /proc/net/ip_tables_targets 2>/dev/null ;  then"
             print "        echo \"xt_NFQUEUE.ko is already loaded\""
             print "    else"
             print "        if insmod /lib/modules/$(uname -r)/xt_NFQUEUE.ko &> /dev/null; then"
@@ -4792,6 +4818,8 @@ start_zapret2() {
     # Start edilecekse pause kaldir
     zapret_resume
     install_zapret_pause_guard
+    # Eski init blogu gomulu modulleri goremiyordu (KeeneticOS 5.2); yerinde duzelt
+    kzm2_kmod_block_migrate 2>/dev/null
     # Tum runtime izinlerini duzelt (nfqws2 nobody user ile calisir)
     fix_zapret2_runtime_permissions
     # Zapret2 icin gerekli kernel modullerini yukle (bitmap:port dahil)
@@ -13548,6 +13576,8 @@ healthmon_loop() {
         healthmon_guard_cron_install 2>/dev/null
         healthmon_log "$(date +%s) | startup | cron guard line restored"
     fi
+    # Init scriptteki eski modul kontrollerini guncelle (oto-guncelleme sonrasi da ulassin)
+    kzm2_kmod_block_migrate 2>/dev/null
     # CRITICAL FIX: Wait for network on startup (especially after power loss/reboot)
     # This must happen BEFORE any WAN monitoring or GitHub checks
     local net_wait=0
