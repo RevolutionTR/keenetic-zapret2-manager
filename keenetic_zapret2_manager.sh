@@ -37,7 +37,7 @@
 # -------------------------------------------------------------------
 SCRIPT_NAME="keenetic_zapret2_manager.sh"
 # Version scheme: vYY.M.D[.N]  (YY=year, M=month, D=day, N=daily revision)
-SCRIPT_VERSION="v26.12.25.1"
+SCRIPT_VERSION="v26.12.26"
 SCRIPT_REPO="https://github.com/RevolutionTR/keenetic-zapret2-manager"
 KZM2_SCRIPT_PATH="/opt/lib/opkg/keenetic_zapret2_manager.sh"
 SCRIPT_AUTHOR="RevolutionTR"
@@ -18824,7 +18824,7 @@ kzm_gui_write_html() {
 // Keenetic menusu icinden acilinca tema Keenetic'inkine uyar; kayitli panel temasi degismez
 var embTheme='';
 if(window.self!==window.top){
-  embTheme=/[?&]theme=dark/.test(window.location.search)?'dark':'light';
+  embTheme=/[?&]theme=dark/.test(window.location.search+(window.kzm2Args||''))?'dark':'light';
   document.documentElement.className='kzm-embed';
   document.documentElement.setAttribute('data-theme',embTheme);
 }
@@ -21150,6 +21150,59 @@ kzm2_kmenu_write_js() {
     sed -n 's/.*class="item[^"]*" data-view="\([a-z0-9]*\)".*data-tr="\([^"]*\)" data-en="\([^"]*\)".*/["\1","\2","\3"],/p' "$KZM2_GUI_HTML" 2>/dev/null
     echo '];</script>'
     cat << 'KMENUEOF'
+<script type="text/plain" id="kzm2-rpc">
+PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/usr/sbin:/opt/usr/bin
+LC_ALL=C; export PATH LC_ALL; umask 022
+D=/tmp/kzm2_rpc
+mkdir -p "$D" && chmod 700 "$D" || exit 1
+fin() { mv "$f.t" "$f.o"; }
+{ while IFS=' ' read -r op id a; do
+f="$D/$id"; a="${a#=}"; a="${a%=}"
+case "$op" in
+put) printf '%s' "$a" >> "$f.i"; echo "ok $id" ;;
+run) printf '%s' "$a" >> "$f.i"; echo "+ $id"
+  ( CONTENT_LENGTH=$(($(wc -c < "$f.i"))); export CONTENT_LENGTH
+    unset LC_ALL
+    sh /opt/www/kzm2/cgi-bin/action.sh < "$f.i" > "$f.t" 2>/dev/null; fin; echo "- $id" ) </dev/null 2>/dev/null & ;;
+url) echo "+ $id"
+  ( curl -fsSL -m 25 "$a" > "$f.t" 2>/dev/null || : > "$f.t"; fin; echo "- $id" ) </dev/null 2>/dev/null & ;;
+get) echo "= $id" ;;
+status) cat /opt/var/run/kzm2_status.json > "$f.t" 2>/dev/null; fin; echo "= $id" ;;
+html) find "$D" -type f -mmin +30 2>/dev/null | while IFS= read -r x; do rm -f "$x"; done
+  cat /opt/www/kzm2/index.html > "$f.t" 2>/dev/null; fin; echo "= $id" ;;
+esac
+done << EOF
+$1
+EOF
+echo .
+} | {
+ids=''; w=0; s=0; n=0
+while [ "$s" -eq 0 ] || [ "$w" -gt 0 ]; do
+  IFS=' ' read -r -t 1 k id || { n=$((n+1)); [ "$s" -eq 1 ] || [ "$n" -gt 9 ] && break; continue; }
+  case "$k" in
+  ok) echo "#OK $id" ;;
+  =) ids="$ids $id" ;;
+  +) ids="$ids $id"; w=$((w+1)) ;;
+  -) w=$((w-1)) ;;
+  .) s=1 ;;
+  esac
+done
+for id in $ids; do
+f="$D/$id"
+[ -f "$f.o" ] || { echo "#WAIT $id"; continue; }
+echo "#BAS $id"
+tr -d '\000-\010\013\014\016-\037' < "$f.o" | awk '
+function out(s) { print ">" s "<" }
+{ gsub(/~/,"~0"); gsub(/\\/,"~1"); gsub(/\t/,"~2"); gsub(/\r/,"~4"); b=b $0 "~3"
+  while (length(b)>3000) { i=3000
+    while (i>2990 && substr(b,i+1,1)>="\200" && substr(b,i+1,1)<"\300") i--
+    out(substr(b,1,i)); b=substr(b,i+1) } }
+END { out(b) }'
+echo '#SON'
+rm -f "$f.i" "$f.t" "$f.o"
+done
+}
+</script>
 <script>
 (function(){
   'use strict';
@@ -21179,6 +21232,146 @@ kzm2_kmenu_write_js() {
       a.classList.toggle('page-link__link--active',!!frame&&a.getAttribute('data-view')===view);
     });
   }
+  /* Kopru: CSP (KeeneticOS 5.2+) 8088'e izin vermezse panel, Keenetic'in kendi
+     /rci/exec kanalindan okunur ve ayni sayfada acilir. Panel kisitli cercevede (sandbox)
+     calisir; Keenetic oturumuna erisemez, yalniz asagidaki rpc() isteklerini gonderebilir. */
+  var jobs=[],busy=false,html='';
+  function wait(ms){return new Promise(function(ok){setTimeout(ok,ms);});}
+  function rci(body){
+    return fetch('/rci/exec',body?{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{credentials:'same-origin'})
+    .then(function(r){if(!r.ok)throw new Error('rci '+r.status);return r.json();});
+  }
+  /* Bekleyen istekler tek komutta gider, router'da ayni anda calisir */
+  function send(list){
+    var out=[],end=Date.now()+40000;
+    function next(j){
+      var m=j.message||[];
+      out=out.concat(m);
+      if(!j.continued)return out;
+      if(Date.now()>end)throw new Error('rci timeout');
+      return wait(m.length?0:30).then(function(){return rci();}).then(next);
+    }
+    return rci({path:'/opt/bin/sh',arg1:'-c',arg2:document.getElementById('kzm2-rpc').textContent,arg3:'kzm2',
+      arg4:list.map(function(x){return x.op+' '+x.id+' ='+x.arg.replace(/\n/g,'%0A')+'=';}).join('\n')}).then(next);
+  }
+  function pump(){
+    if(busy||!jobs.length)return;
+    busy=true;
+    var list=[],size=0;
+    wait(5).then(function(){
+      while(jobs.length&&list.length<8&&(!list.length||size+jobs[0].arg.length<=2000)){
+        size+=jobs[0].arg.length;list.push(jobs.shift());
+      }
+      return send(list);
+    }).then(function(l){
+      var res={},cur=null;
+      l.forEach(function(x){
+        var m=/^#(BAS|WAIT|OK) (\w+)$/.exec(x);
+        if(m){cur=m[1]==='BAS'?[]:null;if(!cur)res[m[2]]=m[1];else cur.id=m[2];}
+        else if(x==='#SON'){if(cur)res[cur.id]=cur;cur=null;}
+        else if(cur)cur.push(x);
+      });
+      list.forEach(function(x){if(res[x.id])x.ok(res[x.id]);else x.no(new Error('rpc'));});
+    }).catch(function(e){list.forEach(function(x){x.no(e);});})
+    .then(function(){busy=false;pump();});
+  }
+  function exec(op,id,arg){
+    return new Promise(function(ok,no){jobs.push({op:op,id:id,arg:arg||'',ok:ok,no:no});pump();});
+  }
+  function call(op,arg){
+    var id=Date.now().toString(36)+Math.random().toString(36).slice(2,8),end=Date.now()+600000;
+    function done(r){
+      if(r!=='WAIT')return r.map(function(x){return x.slice(1,-1);}).join('')
+        .replace(/~([0-4])/g,function(m,n){return ['~','\\','\t','\n','\r'][n];});
+      if(Date.now()>end)throw new Error('rpc');
+      return wait(500).then(function(){return exec('get',id);}).then(done);
+    }
+    function part(){
+      if(arg&&arg.length>2000){
+        var p=arg.slice(0,2000);arg=arg.slice(2000);
+        return exec('put',id,p).then(part);
+      }
+      return exec(op,id,arg).then(done);
+    }
+    return part();
+  }
+  function rpc(u,b){
+    var raw='https://raw.githubusercontent.com/RevolutionTR/keenetic-zapret2-manager/main/';
+    if(u.indexOf('/run/kzm_status.json')===0)return call('status');
+    if(u==='/cgi-bin/action.sh')return call('run',b).then(function(t){return t.replace(/^[\s\S]*?\r?\n\r?\n/,'');});
+    if(u.indexOf('https://api.github.com/repos/RevolutionTR/keenetic-zapret2-manager/releases')===0)
+      return call('url','https://api.github.com/repos/RevolutionTR/keenetic-zapret2-manager/releases?per_page=30');
+    if(u.indexOf(raw)===0&&/^[\w.\/%-]+$/.test(u.slice(raw.length))&&u.indexOf('..')<0)return call('url',u);
+    return Promise.reject(new Error('rpc url'));
+  }
+  /* Panelin icinde calisir: fetch'i kopruye baglar, CSP'nin engelledigi onclick/onchange'i yurutur */
+  function shim(view,args){
+    var wait={},n=0,fns={};
+    window.kzm2Args=args;
+    location.hash=view;
+    try{Object.defineProperty(window,'localStorage',{value:{getItem:function(){return null;},setItem:function(){}}});}catch(e){}
+    window.addEventListener('message',function(e){
+      var m=e.source===window.parent&&e.data&&e.data.kzm2Res,w=m&&wait[m.id];
+      if(!w)return;
+      delete wait[m.id];
+      if(m.err)w[1](new TypeError(m.err));else w[0](new Response(m.t,{status:m.t?200:502}));
+    });
+    window.fetch=function(u,o){
+      return new Promise(function(ok,no){
+        var id=++n;u=String(u);
+        wait[id]=[ok,no];
+        window.parent.postMessage({kzm2Rpc:{id:id,u:u,b:String(o&&o.body||'')}},'*');
+      }).then(function(r){
+        if(!/\.md$/.test(u))return r;
+        /* CSP dis resimlere izin vermez: baglantiya cevir */
+        return r.text().then(function(t){
+          return new Response(t.replace(/<img\s+src="([^"]+)"[^>]*>/g,function(m,s){
+            if(!/^https?:/.test(s))s='https://raw.githubusercontent.com/RevolutionTR/keenetic-zapret2-manager/main'+s;
+            return '['+(window.L?'Open image':'Resmi a\u00e7')+']('+s+')';
+          }),{status:r.status});
+        });
+      });
+    };
+    ['click','change'].forEach(function(t){
+      document.addEventListener(t,function(e){
+        for(var el=e.target;el&&el.getAttribute;el=el.parentElement){
+          var c=el.getAttribute('on'+t);
+          if(!c||el['on'+t])continue;
+          if(!fns[c]){
+            var s=document.createElement('script');
+            s.textContent='window.kzm2Fn=function(event){'+c+'\n}';
+            document.head.appendChild(s);s.remove();
+            fns[c]=window.kzm2Fn;
+          }
+          if(fns[c].call(el,e)===false)e.preventDefault();
+          if(e.cancelBubble)break;
+        }
+      });
+    });
+  }
+  function note(t){
+    return '<body style="margin:0;font:14px Roboto,sans-serif;padding:40px;text-align:center;'+
+      (theme==='dark'?'background:#0b1220;color:#e7eefc':'background:#f0f4fa;color:#1a2340')+'">'+t+'</body>';
+  }
+  function bridge(fr){
+    fr.setAttribute('sandbox','allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox');
+    fr.srcdoc=note(en?'Loading...':'Y&#252;kleniyor...');
+    (html?Promise.resolve(html):call('html')).then(function(t){
+      if(t.indexOf('kzm2Args')<0)throw new Error('panel');
+      html=t;
+      if(fr!==frame)return;
+      theme=uiTheme();
+      fr.srcdoc=t.replace('<head>',function(m){
+        return m+'<script>('+shim+')('+JSON.stringify(view)+',"?theme='+theme+'")<\/script>';
+      });
+    }).catch(function(){
+      if(fr!==frame)return;
+      fr.srcdoc=note((en?'The panel could not be opened here.':'Panel burada a&#231;&#305;lamad&#305;.')+
+        '<br><br><a style="color:#4b7dff" target="_blank" rel="noopener" href="'+panelUrl(view)+'">'+
+        (en?'Open in a new tab':'Yeni sekmede a&#231;')+'</a>');
+    });
+  }
   function closePanel(){
     if(!frame)return;
     frame.remove();frame=null;ready=false;view='';
@@ -21187,26 +21380,36 @@ kzm2_kmenu_write_js() {
     mark();
   }
   function openPanel(k){
-    if(blocked||location.protocol==='https:'){window.open(panelUrl(k),'_blank','noopener');return;}
+    if(location.protocol==='https:'){window.open(panelUrl(k),'_blank','noopener');return;}
     view=k;
     if(frame){
       if(ready)frame.contentWindow.postMessage({kzm2View:k},'*');
-      else frame.src=panelUrl(k,theme);
+      else if(!blocked)frame.src=panelUrl(k,theme);
     }else{
       theme=uiTheme();
       frame=document.createElement('iframe');
-      frame.src=panelUrl(k,theme);
+      if(!blocked)frame.src=panelUrl(k,theme);
       frame.title='KZM2';
       frame.style.cssText='position:fixed;border:0;z-index:141;background:var(--background,#0b1220)';
       if(!place()){frame=null;window.open(panelUrl(k),'_blank','noopener');return;}
       path=location.pathname;
       saved=qa('ndw-menu .page-link__link--active');
       saved.forEach(function(e){e.classList.remove('page-link__link--active');});
+      if(blocked)bridge(frame);
+      else setTimeout(toBridge.bind(null,frame),3000);
       document.body.appendChild(frame);
     }
     mark();
     var b=q('.header__menu-toggle');
     if(window.innerWidth<600&&b&&q('ndw-menu .menu--expanded'))b.click();
+  }
+  /* 8088 cercevesi acilmadiysa (CSP, eklenti, kapali port) paneli kopruyle ac */
+  function toBridge(fr){
+    if(fr!==frame||ready||blocked)return;
+    var k=view;
+    blocked=true;
+    closePanel();
+    openPanel(k);
   }
   function labels(){
     qa('a',sec).forEach(function(a,i){a.firstChild.innerHTML=NAV[i][en?2:1];});
@@ -21257,17 +21460,23 @@ kzm2_kmenu_write_js() {
       }
     }catch(e){}
   }
-  /* Bazi firmware'lerde Keenetic'in CSP'si iframe'i engeller: paneli yeni sekmede ac */
+  /* KeeneticOS 5.2+ CSP'si iframe'i engeller: paneli kopruyle ac */
   document.addEventListener('securitypolicyviolation',function(e){
     if(!frame||e.disposition==='report'||String(e.blockedURI).indexOf(panelUrl('').split('/#')[0])!==0)return;
-    var k=view;
-    blocked=true;
-    closePanel();
-    openPanel(k);
+    toBridge(frame);
   });
+  /* Deneme icin: localStorage kzm2Bridge=1 ise engel olmasa da kopru kullanilir */
+  try{blocked=localStorage.getItem('kzm2Bridge')==='1';}catch(e){}
   window.addEventListener('message',function(e){
-    var m=e.data&&e.data.kzm2Panel;
-    if(!m||!frame||e.source!==frame.contentWindow)return;
+    if(!frame||!e.data||e.source!==frame.contentWindow)return;
+    var m=e.data.kzm2Panel,q=e.data.kzm2Rpc;
+    if(q&&blocked){
+      var w=e.source;
+      rpc(String(q.u),String(q.b)).then(function(t){w.postMessage({kzm2Res:{id:q.id,t:t}},'*');},
+        function(x){w.postMessage({kzm2Res:{id:q.id,err:String(x&&x.message)}},'*');});
+      return;
+    }
+    if(!m)return;
     ready=true;
     if(NAV.some(function(n){return n[0]===m.view;}))view=m.view;
     if(en!==!!m.en){en=!!m.en;labels();}
