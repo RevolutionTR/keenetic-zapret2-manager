@@ -37,7 +37,7 @@
 # -------------------------------------------------------------------
 SCRIPT_NAME="keenetic_zapret2_manager.sh"
 # Version scheme: vYY.M.D[.N]  (YY=year, M=month, D=day, N=daily revision)
-SCRIPT_VERSION="v26.12.25"
+SCRIPT_VERSION="v26.12.25.1"
 SCRIPT_REPO="https://github.com/RevolutionTR/keenetic-zapret2-manager"
 KZM2_SCRIPT_PATH="/opt/lib/opkg/keenetic_zapret2_manager.sh"
 SCRIPT_AUTHOR="RevolutionTR"
@@ -21157,7 +21157,7 @@ kzm2_kmenu_write_js() {
   window.kzm2Menu=1;
   var PORT='__KZM2_PORT__',LAN='__KZM2_LAN__',en='__KZM2_LANG__'==='en';
   var NAV=window.kzm2Nav&&window.kzm2Nav.length?window.kzm2Nav:[['dash','Web Panel','Web Panel']];
-  var sec=null,frame=null,ready=false,view='',saved=[],path='',theme='';
+  var sec=null,frame=null,ready=false,view='',saved=[],path='',theme='',blocked=false;
   function q(s,r){return (r||document).querySelector(s);}
   function qa(s,r){return [].slice.call((r||document).querySelectorAll(s));}
   function uiTheme(){return document.body.classList.contains('dark')?'dark':'light';}
@@ -21187,7 +21187,7 @@ kzm2_kmenu_write_js() {
     mark();
   }
   function openPanel(k){
-    if(location.protocol==='https:'){window.open(panelUrl(k),'_blank','noopener');return;}
+    if(blocked||location.protocol==='https:'){window.open(panelUrl(k),'_blank','noopener');return;}
     view=k;
     if(frame){
       if(ready)frame.contentWindow.postMessage({kzm2View:k},'*');
@@ -21257,6 +21257,14 @@ kzm2_kmenu_write_js() {
       }
     }catch(e){}
   }
+  /* Bazi firmware'lerde Keenetic'in CSP'si iframe'i engeller: paneli yeni sekmede ac */
+  document.addEventListener('securitypolicyviolation',function(e){
+    if(!frame||e.disposition==='report'||String(e.blockedURI).indexOf(panelUrl('').split('/#')[0])!==0)return;
+    var k=view;
+    blocked=true;
+    closePanel();
+    openPanel(k);
+  });
   window.addEventListener('message',function(e){
     var m=e.data&&e.data.kzm2Panel;
     if(!m||!frame||e.source!==frame.contentWindow)return;
