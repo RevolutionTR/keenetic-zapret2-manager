@@ -37,7 +37,7 @@
 # -------------------------------------------------------------------
 SCRIPT_NAME="keenetic_zapret2_manager.sh"
 # Version scheme: vYY.M.D[.N]  (YY=year, M=month, D=day, N=daily revision)
-SCRIPT_VERSION="v26.12.23"
+SCRIPT_VERSION="v26.12.25"
 SCRIPT_REPO="https://github.com/RevolutionTR/keenetic-zapret2-manager"
 KZM2_SCRIPT_PATH="/opt/lib/opkg/keenetic_zapret2_manager.sh"
 SCRIPT_AUTHOR="RevolutionTR"
@@ -88,6 +88,7 @@ case "$1" in
         ;;
     --self-test)        KZM2_SKIP_LOCK="1" ; KZM2_SELF_TEST="1" ;;
     --update-gui)       KZM2_SKIP_LOCK="1" ;;
+    --kmenu-apply)      KZM2_SKIP_LOCK="1" ;;
     --gui-status)      KZM2_SKIP_LOCK="1" ; KZM2_GUI_STATUS_GEN="1" ;;
     --cgi-action)      KZM2_SKIP_LOCK="1" ;;
     --netfilter-hook)  KZM2_SKIP_LOCK="1" ;;
@@ -447,6 +448,8 @@ kzm2_full_uninstall() {
     uninstall_zapret2 1
     echo ""
     print_status INFO "$(T TXT_KZM2_FULL_UNINSTALL_STEP2)"
+    # Keenetic menusundeki KZM2 bolumunu kaldir (panel kurulu gorunmese de)
+    kzm2_kmenu_remove || print_status WARN "$(T TXT_KMENU_REMOVE_FAIL)"
     # GUI kaldir (kurulu olsun olmasin, iz birakma)
     if kzm_gui_is_installed 2>/dev/null; then
         print_status INFO "$(T TXT_GUI_REMOVING)"
@@ -16609,6 +16612,18 @@ TXT_GUI_OPKG_UPD_TR="opkg guncelleniyor..."
 TXT_GUI_OPKG_UPD_EN="Running opkg update..."
 TXT_GUI_CRON_OK_TR="Cron        : OK"
 TXT_GUI_CRON_OK_EN="Cron        : OK"
+TXT_KMENU_OPT_TR="7) Keenetic Menusune Ekle"
+TXT_KMENU_OPT_EN="7) Add to Keenetic Menu"
+TXT_KMENU_ADDED_TR="KZM2, Keenetic arayuzunun yan menusune eklendi."
+TXT_KMENU_ADDED_EN="KZM2 was added to the side menu of the Keenetic web interface."
+TXT_KMENU_REFRESH_TR="Keenetic sayfasini tarayicida yenileyin. KZM2 menunun en altinda gorunur."
+TXT_KMENU_REFRESH_EN="Refresh the Keenetic page in your browser. KZM2 appears at the bottom of the menu."
+TXT_KMENU_REMOVED_TR="KZM2, Keenetic menusunden kaldirildi."
+TXT_KMENU_REMOVED_EN="KZM2 was removed from the Keenetic menu."
+TXT_KMENU_REMOVE_FAIL_TR="Menu eklentisi simdi kaldirilamadi. Router yeniden baslayinca kalkar."
+TXT_KMENU_REMOVE_FAIL_EN="The menu add-on could not be removed now. It goes away after a router reboot."
+TXT_KMENU_FAIL_TR="Menu eklenemedi. Bu firmware desteklenmiyor olabilir; Keenetic arayuzu degismedi."
+TXT_KMENU_FAIL_EN="Could not add the menu. This firmware may be unsupported; the Keenetic interface is unchanged."
 TXT_GUI_SECURITY_WARN_TR="Web Panel sadece guvenilir LAN icin tasarlanmistir. WAN, Misafir veya IoT aglarina acmayin."
 TXT_GUI_SECURITY_WARN_EN="Web Panel is intended for trusted LAN only. Do not expose it to WAN, Guest or IoT networks."
 # ===========================================================================
@@ -18734,7 +18749,11 @@ case "$ACTION" in
     lang_set)
         _lang=$(get_param lang)
         case "$_lang" in
-            tr|en) printf '%s' "$_lang" > /opt/zapret2/lang 2>/dev/null; refresh; ok "Dil degistirildi: $_lang" ;;
+            tr|en) printf '%s' "$_lang" > /opt/zapret2/lang 2>/dev/null
+                # Keenetic menusundeki sayfa adlari da yeni dile gecsin
+                grep -qs '^KZM2_KMENU=1' /opt/etc/kzm2_gui.conf && \
+                    (KZM2_SKIP_LOCK=1 sh /opt/lib/opkg/keenetic_zapret2_manager.sh --kmenu-apply </dev/null >/dev/null 2>&1 &)
+                refresh; ok "Dil degistirildi: $_lang" ;;
             *) fail "Gecersiz dil" ;;
         esac ;;
     theme_set)
@@ -18801,6 +18820,15 @@ kzm_gui_write_html() {
 <meta http-equiv="Pragma" content="no-cache"/>
 <meta http-equiv="Expires" content="0"/>
  <title>KZM2 Control Panel</title>
+<script>
+// Keenetic menusu icinden acilinca tema Keenetic'inkine uyar; kayitli panel temasi degismez
+var embTheme='';
+if(window.self!==window.top){
+  embTheme=/[?&]theme=dark/.test(window.location.search)?'dark':'light';
+  document.documentElement.className='kzm-embed';
+  document.documentElement.setAttribute('data-theme',embTheme);
+}
+</script>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyMDAgMjAwIj48cGF0aCBkPSJNMCAwIEM2NiAwIDEzMiAwIDIwMCAwIEMyMDAgNjYgMjAwIDEzMiAyMDAgMjAwIEMxMzQgMjAwIDY4IDIwMCAwIDIwMCBDMCAxMzQgMCA2OCAwIDAgWiIgZmlsbD0iIzAwOTdEQyIvPjxwYXRoIGQ9Ik0wIDAgQzcuMjYgMCAxNC41MiAwIDIyIDAgQzIyIDEyLjU0IDIyIDI1LjA4IDIyIDM4IEMzOC40NTgzMjk0MSA0MC4zMzc5MjI1OCAzOC40NTgzMjk0MSA0MC4zMzc5MjI1OCA1My4wOTQyMzgyOCAzNC4xMjEwOTM3NSBDNjAuMTkzMzIzMjMgMjguMDg5NTIyMTEgNjYuNDExNDU5OTYgMjEuMTQ3MTU5MjMgNzIuNjA1NDY4NzUgMTQuMjEwOTM3NSBDNzMuNDcyNDc0MDYgMTMuMjQwNjg4ODYgNzMuNDcyNDc0MDYgMTMuMjQwNjg4ODYgNzQuMzU2OTk0NjMgMTIuMjUwODM5MjMgQzc2LjYzMDM4NzgxIDkuNjk2MzUzMiA3OC44ODA0MjE5NiA3LjE0NzEyOTk5IDgxLjAzNzU5NzY2IDQuNDkyOTE5OTIgQzg0LjYwNzg0MDkxIDAuNTkxOTUyMTEgODcuNDk0MjI2MTUgLTAuMzM1MzIyMzkgOTIuODA0MTIyOTIgLTAuNjM3MjA3MDMgQzk2LjU0MzI3MDE1IC0wLjcxNjE5NDUgMTAwLjI2NDA4NTY4IC0wLjU4NDc5MjY5IDEwNCAtMC40Mzc1IEMxMDUuNTUzMzE1MDEgLTAuNDAyMzM3MzMgMTA3LjEwNjcwNjc0IC0wLjM3MDQwNzAzIDEwOC42NjAxNTYyNSAtMC4zNDE3OTY4OCBDMTEyLjQ0MjAxODQgLTAuMjY1MTYzMjcgMTE2LjIyMDE1Mzk5IC0wLjE0NDY2OTQxIDEyMCAwIEMxMTQuNjQyNjgyNjEgNi40OTM2MDIxMSAxMTQuNjQyNjgyNjEgNi40OTM2MDIxMSAxMTEuNjI1IDguOTM3NSBDMTA3LjM1MTUyODQgMTIuNTY5MTM4NDEgMTAzLjQ0MDYxODc0IDE2LjUxNjI5MDU3IDk5LjUgMjAuNSBDOTUuMDA1NzEwNTMgMjUuMDM5MDYxMDIgOTAuNTIyNTQzNSAyOS41MDg3NzQwNCA4NS42MTMyODEyNSAzMy42MDU0Njg3NSBDODMuNjQyMDA3MiAzNS4zMDk0NTE0MSA4MS44MjU4NzA0OSAzNy4xNDIzMDYwNiA4MCAzOSBDODEuMDI3MzgyODEgMzkuMzQwMzEyNSA4Mi4wNTQ3NjU2MyAzOS42ODA2MjUgODMuMTEzMjgxMjUgNDAuMDMxMjUgQzk4LjMzMjQ3ODkgNDUuMjY2OTkyODUgMTA4LjA4MDI2OTAyIDUyLjI1ODAyMDIzIDExNi4zNzg5MDYyNSA2Ni4zMzk4NDM3NSBDMTIwLjg1OTUyMjMgNzUuOTcyMzg3NjYgMTE5LjMxMzUzMjc4IDg3LjY0NDcwOTA4IDExOSA5OCBDMTEyLjA3IDk4IDEwNS4xNCA5OCA5OCA5OCBDOTcuOTM4MTI1IDk1LjIzNjI1IDk3Ljg3NjI1IDkyLjQ3MjUgOTcuODEyNSA4OS42MjUgQzk3LjQ0NDU5NTI1IDgxLjM4MDgyNDU1IDk2LjMxNzU0MTk3IDc0LjczMDQyMTY3IDkwLjU3MDMxMjUgNjguNDMzNTkzNzUgQzc4LjYwODU0MTMgNTguNDY1NDUxMDggNjAuNjQxODYzOTggNjAuMzM3NDcyNzUgNDYuMTg3NSA2MC4yNSBDNDMuODM3ODY5MDEgNjAuMjIxNzk4NTkgNDEuNDg4MjU4MTQgNjAuMTkxODY1NDUgMzkuMTM4NjcxODggNjAuMTYwMTU2MjUgQzMzLjQyNTU4NzkzIDYwLjA4MzU3ODc2IDI3LjcxMzgzODYgNjAuMDQyNTkyOTEgMjIgNjAgQzIyIDcyLjU0IDIyIDg1LjA4IDIyIDk4IEMxNC43NCA5OCA3LjQ4IDk4IDAgOTggQzAgNjUuNjYgMCAzMy4zMiAwIDAgWiIgZmlsbD0iI0ZDRkRGRSIgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNDIsNTEpIi8+PC9zdmc+"/>
 <style>
 :root,[data-theme="dark"]{
@@ -18979,6 +19007,12 @@ button.ok:hover{background:rgba(46,204,113,.28)}
   .info-row .lbl{padding-bottom:4px}
   .info-row .val{padding-top:0}
 }
+/* Keenetic menusu icinden acilinca panelin kendi menusu gizlenir */
+.kzm-embed aside,.kzm-embed .mob-toggle,.kzm-embed .mob-backdrop{display:none}
+.kzm-embed #themeBadge{display:none!important}
+.kzm-embed .app,.kzm-embed .app.sb-off{grid-template-columns:1fr}
+.kzm-embed main{min-width:0}
+@media (max-width: 900px){.kzm-embed header{padding:12px 14px}}
 @keyframes hcBar{0%,100%{height:4px}50%{height:36px}}.spinner{display:inline-block;width:11px;height:11px;border:2px solid rgba(255,255,255,.25);
   border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;margin-right:5px;vertical-align:middle;}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -19108,7 +19142,7 @@ function fetchS(){
   return fetch('/run/kzm_status.json?t='+Date.now())
     .then(function(r){return r.json();})
     .then(function(d){
-      S=d;syncLang();syncTheme();updHdr();if(curV==='dash'||curV==='healthmon'||curV==='telegram'||(curV==='zapret'&&!zapUpdState._updating)||curV==='dpi')render(curV);
+      S=d;syncLang();embedNotify();syncTheme();updHdr();if(curV==='dash'||curV==='healthmon'||curV==='telegram'||(curV==='zapret'&&!zapUpdState._updating)||curV==='dpi')render(curV);
       var dt=new Date(d.ts*1000);
       document.getElementById('tsLbl').textContent=dt.toLocaleTimeString('tr-TR');
     })
@@ -20360,7 +20394,7 @@ function hcPoll(btn){
 var L=false; // S yuklendikten sonra guncellenir
 function t(tr,en){return L?(en||tr):(tr||en);}
 function syncTheme(){
-  var th=(S&&S.theme==='light')?'light':'dark';
+  var th=embTheme||((S&&S.theme==='light')?'light':'dark');
   document.body.setAttribute('data-theme',th);
   var themeBadge=document.getElementById('themeBadge');
   if(themeBadge){
@@ -20986,7 +21020,19 @@ function render(k){
   document.getElementById('pSub').innerHTML=(L&&v.subEn)?v.subEn:(v.sub||'');
   document.getElementById('view').innerHTML=securityNote()+(v.html?v.html():'<div class="empty">Yap&#305;m a&#351;amas&#305;nda...</div>');
   window.location.hash=k;
+  embedNotify();
 }
+// Keenetic menusu icindeysek: acik sayfayi ve dili ust sayfaya bildir, oradan gelen secimi uygula
+function embedNotify(){
+  if(window.self!==window.top)window.parent.postMessage({kzm2Panel:{view:curV,en:L}},'*');
+}
+if(window.self!==window.top)window.addEventListener('message',function(e){
+  if(e.source!==window.parent||!e.data)return;
+  if(e.data.kzm2Theme==='light'||e.data.kzm2Theme==='dark'){embTheme=e.data.kzm2Theme;syncTheme();}
+  var k=e.data.kzm2View;
+  if(!k||typeof k!=='string'||!V.hasOwnProperty(k))return;
+  document.querySelectorAll('.item').forEach(function(el){if(el.getAttribute('data-view')===k)el.click();});
+});
 document.querySelectorAll('.item').forEach(function(el){
   el.addEventListener('click',function(){
     document.querySelectorAll('.item').forEach(function(i){i.classList.remove('active');});
@@ -21048,6 +21094,274 @@ kzm_gui_remove_cron() {
     crontab -l 2>/dev/null | grep -v 'kzm2_status_gen.sh' | grep -vE '^# DO NOT EDIT THIS FILE|^# \(.+ installed on |^# \(Cron version' > "$_tmp"
     crontab - < "$_tmp"
     rm -f "$_tmp"
+}
+# ---------------------------------------------------------------------------
+# Keenetic menusu: KZM2'yi Keenetic'in kendi web arayuzunun yan menusune ekler
+# Firmware dosyasina YAZILMAZ: index.html'in /tmp'deki kopyasina kucuk bir script
+# eklenir ve "mount -o bind" ile orijinalin ustune bindirilir. Reboot'ta kalkar,
+# S80lighttpd acilista o anki firmware'in kendi sayfasindan yeniden kurar.
+# ---------------------------------------------------------------------------
+KZM2_KMENU_MARK="KZM2-MENU-BEGIN"
+KZM2_KMENU_TMP="/tmp/kzm2_kmenu_index.html"
+KZM2_KMENU_LOCK="/tmp/kzm2_kmenu.lock"
+kzm2_kmenu_target() {
+    local _d
+    for _d in /usr/share/htdocs_ /usr/share/htdocs; do
+        [ -f "$_d/index.html" ] && { printf '%s' "$_d/index.html"; return 0; }
+    done
+    return 1
+}
+# Kullanici ozelligi acmis mi?
+kzm2_kmenu_enabled() {
+    grep -qs '^KZM2_KMENU=1' "$KZM2_GUI_CONF_CUSTOM"
+}
+# Eklenti su an sayfada mi?
+kzm2_kmenu_active() {
+    local _t
+    _t="$(kzm2_kmenu_target)" || return 1
+    grep -q "$KZM2_KMENU_MARK" "$_t" 2>/dev/null
+}
+# kzm_gui_conf_save PORT KMENU: varsayilan degerlerde dosya tutulmaz
+kzm_gui_conf_save() {
+    if [ "$1" = "8088" ] && [ "$2" != "1" ]; then
+        rm -f "$KZM2_GUI_CONF_CUSTOM" 2>/dev/null
+        return 0
+    fi
+    {
+        [ "$1" != "8088" ] && printf 'KZM2_GUI_PORT=%s\n' "$1"
+        [ "$2" = "1" ] && printf 'KZM2_KMENU=1\n'
+    } > "$KZM2_GUI_CONF_CUSTOM"
+    return 0
+}
+kzm2_kmenu_remove() {
+    local _t _n=0
+    _t="$(kzm2_kmenu_target)" || return 0
+    while [ "$_n" -lt 5 ] && kzm2_kmenu_active; do
+        umount "$_t" 2>/dev/null || umount -l "$_t" 2>/dev/null || break
+        _n=$((_n + 1))
+    done
+    kzm2_kmenu_active && return 1
+    rm -f "$KZM2_KMENU_TMP" "${KZM2_KMENU_TMP}.js" 2>/dev/null
+    return 0
+}
+kzm2_kmenu_write_js() {
+    # Sayfa listesi panelin kendi menusunden cikarilir: panele eklenen sayfa buraya da gelir
+    echo '<script>window.kzm2Nav=['
+    sed -n 's/.*class="item[^"]*" data-view="\([a-z0-9]*\)".*data-tr="\([^"]*\)" data-en="\([^"]*\)".*/["\1","\2","\3"],/p' "$KZM2_GUI_HTML" 2>/dev/null
+    echo '];</script>'
+    cat << 'KMENUEOF'
+<script>
+(function(){
+  'use strict';
+  if(window.kzm2Menu)return;
+  window.kzm2Menu=1;
+  var PORT='__KZM2_PORT__',LAN='__KZM2_LAN__',en='__KZM2_LANG__'==='en';
+  var NAV=window.kzm2Nav&&window.kzm2Nav.length?window.kzm2Nav:[['dash','Web Panel','Web Panel']];
+  var sec=null,frame=null,ready=false,view='',saved=[],path='',theme='';
+  function q(s,r){return (r||document).querySelector(s);}
+  function qa(s,r){return [].slice.call((r||document).querySelectorAll(s));}
+  function uiTheme(){return document.body.classList.contains('dark')?'dark':'light';}
+  function panelUrl(k,t){
+    var h=location.hostname;
+    if(!/^\d+(\.\d+){3}$/.test(h)||h==='78.47.125.180')h=LAN;
+    return 'http://'+h+':'+PORT+'/'+(t?'?theme='+t:'')+'#'+k;
+  }
+  function place(){
+    var h=q('.layout__content__main');
+    if(!h||!frame)return false;
+    var r=h.getBoundingClientRect(),st=frame.style;
+    st.left=r.left+'px';st.top=r.top+'px';st.width=r.width+'px';
+    st.height=Math.max(0,window.innerHeight-r.top)+'px';
+    return true;
+  }
+  function mark(){
+    if(sec)qa('a',sec).forEach(function(a){
+      a.classList.toggle('page-link__link--active',!!frame&&a.getAttribute('data-view')===view);
+    });
+  }
+  function closePanel(){
+    if(!frame)return;
+    frame.remove();frame=null;ready=false;view='';
+    saved.forEach(function(e){e.classList.add('page-link__link--active');});
+    saved=[];
+    mark();
+  }
+  function openPanel(k){
+    if(location.protocol==='https:'){window.open(panelUrl(k),'_blank','noopener');return;}
+    view=k;
+    if(frame){
+      if(ready)frame.contentWindow.postMessage({kzm2View:k},'*');
+      else frame.src=panelUrl(k,theme);
+    }else{
+      theme=uiTheme();
+      frame=document.createElement('iframe');
+      frame.src=panelUrl(k,theme);
+      frame.title='KZM2';
+      frame.style.cssText='position:fixed;border:0;z-index:141;background:var(--background,#0b1220)';
+      if(!place()){frame=null;window.open(panelUrl(k),'_blank','noopener');return;}
+      path=location.pathname;
+      saved=qa('ndw-menu .page-link__link--active');
+      saved.forEach(function(e){e.classList.remove('page-link__link--active');});
+      document.body.appendChild(frame);
+    }
+    mark();
+    var b=q('.header__menu-toggle');
+    if(window.innerWidth<600&&b&&q('ndw-menu .menu--expanded'))b.click();
+  }
+  function labels(){
+    qa('a',sec).forEach(function(a,i){a.firstChild.innerHTML=NAV[i][en?2:1];});
+  }
+  function build(){
+    var d=document.createElement('div');
+    d.id='kzm2-menu';
+    d.innerHTML='<div role="menuitem" tabindex="0"><span class="menu-subtitle__icon">'+
+      '<svg viewBox="2 2 20 20" width="100%" height="100%" fill="currentColor" style="display:block"><path fill-rule="evenodd" d="M12 2 3 5.4v5.8c0 5.2 3.8 9.6 9 10.8 5.2-1.2 9-5.6 9-10.8V5.4zM12 4.1 5 6.8v4.4c0 4.1 2.9 7.6 7 8.7 4.1-1.1 7-4.6 7-8.7V6.8zM13.2 6.3 8 13h3.2l-.9 4.9 5.4-6.7h-3.3z"/></svg>'+
+      '</span><div>KZM2</div></div>'+
+      '<ul role="menu" class="menu__pages page-link">'+NAV.map(function(n){
+        return '<li class="page-link__list"><a role="menuitem" tabindex="0" data-view="'+n[0]+'"><span class="page-link__label"></span></a></li>';
+      }).join('')+'</ul>';
+    function bind(el,k){
+      function go(e){
+        if(e.type==='keydown'&&e.key!=='Enter')return;
+        e.preventDefault();e.stopPropagation();openPanel(k);
+      }
+      el.addEventListener('click',go);el.addEventListener('keydown',go);
+    }
+    bind(d.firstChild,NAV[0][0]);
+    qa('a',d).forEach(function(a){bind(a,a.getAttribute('data-view'));});
+    return d;
+  }
+  function copyClass(from,to,drop,keep){
+    if(!from||!to)return;
+    var c=from.className.split(/\s+/).filter(function(x){return x&&x!==drop;}).join(' ');
+    if(keep)c+=' '+keep;
+    if(to.className!==c)to.className=c;
+  }
+  function tick(){
+    try{
+      var box=q('ndw-menu .menu__contents'),g=box&&q('.menu__group:not(#kzm2-menu)',box);
+      if(!g){closePanel();return;}
+      if(!sec){sec=build();labels();}
+      if(sec.parentNode!==box||box.lastElementChild!==sec)box.appendChild(sec);
+      copyClass(g,sec);
+      copyClass(q('.menu-subtitle',g),sec.firstChild,'menu-subtitle--active');
+      copyClass(q('.menu-subtitle__label',g),sec.firstChild.lastChild);
+      var l=q('.page-link__link',g),act='page-link__link--active';
+      qa('a',sec).forEach(function(a){
+        copyClass(l,a,act,frame&&a.getAttribute('data-view')===view?act:'');
+      });
+      if(frame&&(location.pathname!==path||!place()))closePanel();
+      if(frame&&ready&&theme!==uiTheme()){
+        theme=uiTheme();
+        frame.contentWindow.postMessage({kzm2Theme:theme},'*');
+      }
+    }catch(e){}
+  }
+  window.addEventListener('message',function(e){
+    var m=e.data&&e.data.kzm2Panel;
+    if(!m||!frame||e.source!==frame.contentWindow)return;
+    ready=true;
+    if(NAV.some(function(n){return n[0]===m.view;}))view=m.view;
+    if(en!==!!m.en){en=!!m.en;labels();}
+    mark();
+  });
+  document.addEventListener('click',function(e){
+    var t=e.target;
+    if(frame&&t&&t.closest&&t.closest('.page-link__link,.page-link__list,.header a')&&!t.closest('#kzm2-menu'))closePanel();
+    setTimeout(tick,80);
+  },true);
+  window.addEventListener('resize',tick);
+  window.addEventListener('popstate',closePanel);
+  setInterval(tick,500);
+  tick();
+})();
+</script>
+KMENUEOF
+}
+# kzm2_kmenu_apply: eklentiyi kur. Guncelse dokunmaz; surum, port veya IP degistiyse yeniler.
+kzm2_kmenu_apply() {
+    local _t _tag _ip _lang _rc=1
+    kzm2_kmenu_enabled || return 0
+    kzm_gui_is_installed || return 1
+    _t="$(kzm2_kmenu_target)" || return 1
+    _ip="$(kzm_gui_get_lan_ip)"
+    _lang="tr"; [ "$LANG" = "en" ] && _lang="en"
+    _tag="<!-- ${KZM2_KMENU_MARK} ${SCRIPT_VERSION} ${_ip}:${KZM2_GUI_PORT} ${_lang} -->"
+    grep -qF "$_tag" "$_t" 2>/dev/null && return 0
+    mkdir "$KZM2_KMENU_LOCK" 2>/dev/null || return 1
+    # Once eskisini kaldir: kopya her zaman firmware'in kendi sayfasindan alinir
+    if kzm2_kmenu_remove; then
+        { printf '%s\n' "$_tag"
+          kzm2_kmenu_write_js | sed -e "s/__KZM2_PORT__/${KZM2_GUI_PORT}/" -e "s/__KZM2_LAN__/${_ip}/" -e "s/__KZM2_LANG__/${_lang}/"
+          printf '<!-- KZM2-MENU-END -->\n'
+        } > "${KZM2_KMENU_TMP}.js" 2>/dev/null
+        awk -v js="${KZM2_KMENU_TMP}.js" '
+            !done && (i = index($0, "</body>")) {
+                printf "%s\n", substr($0, 1, i - 1)
+                while ((getline line < js) > 0) print line
+                print substr($0, i); done = 1; next
+            }
+            { print }' "$_t" > "$KZM2_KMENU_TMP" 2>/dev/null
+        rm -f "${KZM2_KMENU_TMP}.js" 2>/dev/null
+        # Beklenen parcalar yoksa bindirme: Keenetic arayuzu oldugu gibi kalsin
+        if grep -q '<ndw-root' "$KZM2_KMENU_TMP" 2>/dev/null && \
+           grep -qF "$_tag" "$KZM2_KMENU_TMP" && \
+           grep -q 'KZM2-MENU-END' "$KZM2_KMENU_TMP" && \
+           grep -q '</html>' "$KZM2_KMENU_TMP" && \
+           chmod 644 "$KZM2_KMENU_TMP" 2>/dev/null && \
+           mount -o bind "$KZM2_KMENU_TMP" "$_t" 2>/dev/null && \
+           kzm2_kmenu_active; then
+            _rc=0
+        else
+            kzm2_kmenu_remove
+            rm -f "$KZM2_KMENU_TMP" 2>/dev/null
+        fi
+    fi
+    rmdir "$KZM2_KMENU_LOCK" 2>/dev/null
+    return "$_rc"
+}
+# kzm2_kmenu_toggle: Menu 17 > 7
+kzm2_kmenu_toggle() {
+    if kzm2_kmenu_enabled; then
+        kzm_gui_conf_save "$KZM2_GUI_PORT" 0
+        rmdir "$KZM2_KMENU_LOCK" 2>/dev/null
+        if kzm2_kmenu_remove; then
+            print_status PASS "$(T TXT_KMENU_REMOVED)"
+        else
+            print_status WARN "$(T TXT_KMENU_REMOVE_FAIL)"
+        fi
+    elif ! kzm_gui_is_installed; then
+        print_status WARN "$(T TXT_GUI_NOT_INSTALLED)"
+    else
+        kzm_gui_conf_save "$KZM2_GUI_PORT" 1
+        rmdir "$KZM2_KMENU_LOCK" 2>/dev/null
+        if kzm2_kmenu_apply; then
+            kzm_gui_write_init
+            print_status PASS "$(T TXT_KMENU_ADDED)"
+            print_status INFO "$(T TXT_KMENU_REFRESH)"
+        else
+            kzm_gui_conf_save "$KZM2_GUI_PORT" 0
+            print_status FAIL "$(T TXT_KMENU_FAIL)"
+        fi
+    fi
+    press_enter_to_continue
+}
+# ---------------------------------------------------------------------------
+# kzm_gui_write_init: S80lighttpd autostart scriptini yaz
+# ---------------------------------------------------------------------------
+kzm_gui_write_init() {
+    cat > /opt/etc/init.d/S80lighttpd << 'INITEOF'
+#!/bin/sh
+_kzm2=/opt/lib/opkg/keenetic_zapret2_manager.sh
+case "$1" in start|restart)
+    grep -qs '^KZM2_KMENU=1' /opt/etc/kzm2_gui.conf && grep -qs -e '--kmenu-apply)' "$_kzm2" && \
+        (KZM2_SKIP_LOCK=1 sh "$_kzm2" --kmenu-apply </dev/null >/dev/null 2>&1 &) ;;
+esac
+[ "$1" = "start" ] && lighttpd -f /opt/etc/lighttpd/lighttpd.conf >/dev/null 2>&1
+[ "$1" = "stop"  ] && kill $(cat /opt/var/run/lighttpd.pid 2>/dev/null) 2>/dev/null; true
+[ "$1" = "restart" ] && { kill $(cat /opt/var/run/lighttpd.pid 2>/dev/null) 2>/dev/null; sleep 1; lighttpd -f /opt/etc/lighttpd/lighttpd.conf >/dev/null 2>&1; }
+INITEOF
+    chmod +x /opt/etc/init.d/S80lighttpd
 }
 # ---------------------------------------------------------------------------
 # kzm_gui_install: Web Panel kurulumu
@@ -21118,13 +21432,7 @@ kzm_gui_install() {
         fi
     fi
     # Init.d autostart scripti olustur
-    cat > /opt/etc/init.d/S80lighttpd << 'INITEOF'
-#!/bin/sh
-[ "$1" = "start" ] && lighttpd -f /opt/etc/lighttpd/lighttpd.conf >/dev/null 2>&1
-[ "$1" = "stop"  ] && kill $(cat /opt/var/run/lighttpd.pid 2>/dev/null) 2>/dev/null; true
-[ "$1" = "restart" ] && { kill $(cat /opt/var/run/lighttpd.pid 2>/dev/null) 2>/dev/null; sleep 1; lighttpd -f /opt/etc/lighttpd/lighttpd.conf >/dev/null 2>&1; }
-INITEOF
-    chmod +x /opt/etc/init.d/S80lighttpd
+    kzm_gui_write_init
     # lighttpd baslat
     /opt/etc/init.d/S80lighttpd restart >/dev/null 2>&1 || \
         lighttpd -f "$KZM2_GUI_CONF" >/dev/null 2>&1
@@ -21159,6 +21467,7 @@ kzm_gui_uninstall() {
         *) printf '%s\n' "$(T _ 'Iptal edildi.' 'Cancelled.')"; press_enter_to_continue; return 0 ;;
     esac
     print_status INFO "$(T TXT_GUI_REMOVING)"
+    kzm2_kmenu_remove || print_status WARN "$(T TXT_KMENU_REMOVE_FAIL)"
     # lighttpd durdur ve autostart kaldir
     kill $(pgrep lighttpd) 2>/dev/null
     /opt/etc/init.d/S80lighttpd stop >/dev/null 2>&1
@@ -21208,6 +21517,9 @@ kzm_gui_update() {
     kzm_gui_write_status_script
     kzm_gui_save_hw_info
     kzm_gui_gen_status
+    # Keenetic menusu eklentisini de yenile: apply, surum ayniysa kendiliginden yenilemez
+    kzm2_kmenu_remove
+    kzm2_kmenu_apply 2>/dev/null
     /opt/etc/init.d/S80lighttpd restart >/dev/null 2>&1
     print_status PASS "$(T TXT_GUI_UPDATED)"
     press_enter_to_continue
@@ -21262,11 +21574,11 @@ kzm_gui_change_port() {
         press_enter_to_continue
         return 1
     fi
-    # Conf dosyasina yaz (default 8088 ise dosyayi sil)
-    if [ "$_newport" = "8088" ]; then
-        rm -f "$KZM2_GUI_CONF_CUSTOM" 2>/dev/null
+    # Conf dosyasina yaz (Keenetic menusu ayari korunur)
+    if kzm2_kmenu_enabled; then
+        kzm_gui_conf_save "$_newport" 1
     else
-        printf 'KZM2_GUI_PORT=%s\n' "$_newport" > "$KZM2_GUI_CONF_CUSTOM"
+        kzm_gui_conf_save "$_newport" 0
     fi
     KZM2_GUI_PORT="$_newport"
     # lighttpd.conf yeniden olustur
@@ -21303,6 +21615,7 @@ kzm_gui_toggle() {
             kill "$(cat /opt/var/run/lighttpd.pid 2>/dev/null)" 2>/dev/null || \
             kill "$(pgrep lighttpd | head -n1)" 2>/dev/null
         sleep 1
+        kzm2_kmenu_remove
         print_status WARN "$(T TXT_GUI_DISABLED)"
     else
         if ! kzm_gui_is_installed; then
@@ -21343,6 +21656,11 @@ kzm_gui_menu() {
         printf " %s\n" "$(T TXT_GUI_OPT_4)"
         printf " %s%b%s%b\n" "$(T _ '5) Port Degistir (Mevcut: ' '5) Change Port (Current: ')" "${CLR_CYAN}${CLR_BOLD}" "${KZM2_GUI_PORT})" "${CLR_RESET}"
         printf " %s\n" "$(T TXT_GUI_OPT_6)"
+        if kzm2_kmenu_enabled; then
+            printf " %s (%b%s%b)\n" "$(T TXT_KMENU_OPT)" "${CLR_GREEN}${CLR_BOLD}" "$(T _ 'Acik' 'On')" "${CLR_RESET}"
+        else
+            printf " %s (%s)\n" "$(T TXT_KMENU_OPT)" "$(T _ 'Kapali' 'Off')"
+        fi
         printf " %s\n" "$(T TXT_GUI_OPT_0)"
         print_line "-"
         printf "$(T _ 'Seciminiz: ' 'Your choice: ')"
@@ -21354,6 +21672,7 @@ kzm_gui_menu() {
             4) kzm_gui_status ;;
             5) kzm_gui_change_port ;;
             6) kzm_gui_toggle ;;
+            7) kzm2_kmenu_toggle ;;
             0) break ;;
             *) printf '%s\n' "$(T _ 'Gecersiz secim.' 'Invalid choice.')" ;;
         esac
@@ -21537,8 +21856,14 @@ if [ "$1" = "--update-gui" ]; then
         kzm_gui_write_html
         kzm_gui_write_cgi
         kzm_gui_write_status_script
+        kzm_gui_is_running && kzm2_kmenu_apply
     fi
     exit 0
+fi
+# Keenetic menusu eklentisi: S80lighttpd acilista cagirir
+if [ "$1" = "--kmenu-apply" ]; then
+    kzm2_kmenu_apply
+    exit $?
 fi
 if [ "$1" = "--gui-status" ]; then
     kzm_gui_gen_status
@@ -21686,6 +22011,11 @@ if [ -d "$KZM2_GUI_DIR" ]; then
          grep -q 'df /opt' "$KZM2_GUI_STATUS_SCRIPT" 2>/dev/null || \
          ! grep -q 'kzm2_ndns_present' "$KZM2_GUI_STATUS_SCRIPT" 2>/dev/null; }; then
         kzm_gui_write_status_script 2>/dev/null
+    fi
+    # Keenetic menusu acik ama eklenti yok/eski ise (ornegin yedekten donus) yenile
+    if kzm2_kmenu_enabled && kzm_gui_is_running; then
+        grep -q 'kmenu-apply' /opt/etc/init.d/S80lighttpd 2>/dev/null || kzm_gui_write_init
+        kzm2_kmenu_apply 2>/dev/null
     fi
 fi
 # rc.unslung patch: /opt/bin/find yerine BusyBox find kullan (Entware binary bozulmasina karsi)
