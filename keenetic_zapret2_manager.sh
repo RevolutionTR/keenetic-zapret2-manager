@@ -37,7 +37,7 @@
 # -------------------------------------------------------------------
 SCRIPT_NAME="keenetic_zapret2_manager.sh"
 # Version scheme: vYY.M.D[.N]  (YY=year, M=month, D=day, N=daily revision)
-SCRIPT_VERSION="v26.12.26"
+SCRIPT_VERSION="v26.12.28"
 SCRIPT_REPO="https://github.com/RevolutionTR/keenetic-zapret2-manager"
 KZM2_SCRIPT_PATH="/opt/lib/opkg/keenetic_zapret2_manager.sh"
 SCRIPT_AUTHOR="RevolutionTR"
@@ -21242,18 +21242,30 @@ done
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{credentials:'same-origin'})
     .then(function(r){if(!r.ok)throw new Error('rci '+r.status);return r.json();});
   }
+  /* KeeneticOS 5.2+ /rci/exec satir sonu iceren argumani reddeder ("invalid argument"):
+     ters bolu ve kontrol karakterleri \0NNN olarak gider, router'da printf %b ile acilir */
+  function esc(s){
+    return s.replace(/[\\\x00-\x1f]/g,function(c){
+      return c==='\\'?'\\\\':'\\0'+('00'+c.charCodeAt(0).toString(8)).slice(-3);
+    });
+  }
   /* Bekleyen istekler tek komutta gider, router'da ayni anda calisir */
   function send(list){
     var out=[],end=Date.now()+40000;
     function next(j){
       var m=j.message||[];
       out=out.concat(m);
-      if(!j.continued)return out;
+      if(!j.continued){
+        var s=j.status&&j.status[0];
+        if(!out.length&&s&&s.status==='error')throw new Error(String(s.message).slice(0,120));
+        return out;
+      }
       if(Date.now()>end)throw new Error('rci timeout');
       return wait(m.length?0:30).then(function(){return rci();}).then(next);
     }
-    return rci({path:'/opt/bin/sh',arg1:'-c',arg2:document.getElementById('kzm2-rpc').textContent,arg3:'kzm2',
-      arg4:list.map(function(x){return x.op+' '+x.id+' ='+x.arg.replace(/\n/g,'%0A')+'=';}).join('\n')}).then(next);
+    return rci({path:'/opt/bin/sh',arg1:'-c',arg2:'S=$(printf %b "$1"); set -- "$(printf %b "$2")"; eval "$S"',arg3:'kzm2',
+      arg4:esc(document.getElementById('kzm2-rpc').textContent),
+      arg5:esc(list.map(function(x){return x.op+' '+x.id+' ='+x.arg.replace(/\n/g,'%0A')+'=';}).join('\n'))}).then(next);
   }
   function pump(){
     if(busy||!jobs.length)return;
@@ -21365,11 +21377,12 @@ done
       fr.srcdoc=t.replace('<head>',function(m){
         return m+'<script>('+shim+')('+JSON.stringify(view)+',"?theme='+theme+'")<\/script>';
       });
-    }).catch(function(){
+    }).catch(function(e){
       if(fr!==frame)return;
       fr.srcdoc=note((en?'The panel could not be opened here.':'Panel burada a&#231;&#305;lamad&#305;.')+
         '<br><br><a style="color:#4b7dff" target="_blank" rel="noopener" href="'+panelUrl(view)+'">'+
-        (en?'Open in a new tab':'Yeni sekmede a&#231;')+'</a>');
+        (en?'Open in a new tab':'Yeni sekmede a&#231;')+'</a><br><br><small>'+(en?'Reason':'Sebep')+': '+
+        String(e&&e.message||e).replace(/[&<>]/g,function(c){return '&#'+c.charCodeAt(0)+';';})+'</small>');
     });
   }
   function closePanel(){
