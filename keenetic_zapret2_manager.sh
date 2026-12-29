@@ -37,7 +37,7 @@
 # -------------------------------------------------------------------
 SCRIPT_NAME="keenetic_zapret2_manager.sh"
 # Version scheme: vYY.M.D[.N]  (YY=year, M=month, D=day, N=daily revision)
-SCRIPT_VERSION="v26.12.28"
+SCRIPT_VERSION="v26.12.29"
 SCRIPT_REPO="https://github.com/RevolutionTR/keenetic-zapret2-manager"
 KZM2_SCRIPT_PATH="/opt/lib/opkg/keenetic_zapret2_manager.sh"
 SCRIPT_AUTHOR="RevolutionTR"
@@ -19007,6 +19007,9 @@ button.ok:hover{background:rgba(46,204,113,.28)}
   .info-row .lbl{padding-bottom:4px}
   .info-row .val{padding-top:0}
 }
+/* Keenetic arayuzunun kendi zemin ve kart renkleri */
+.kzm-embed[data-theme="dark"],.kzm-embed [data-theme="dark"]{--bg:#1b2434;--panel:#1b2434;--card:#243146;--card2:#1b2434}
+.kzm-embed[data-theme="light"],.kzm-embed [data-theme="light"]{--bg:#edeef0;--panel:#ffffff;--card:#ffffff;--card2:#fafafa}
 /* Keenetic menusu icinden acilinca panelin kendi menusu gizlenir */
 .kzm-embed aside,.kzm-embed .mob-toggle,.kzm-embed .mob-backdrop{display:none}
 .kzm-embed #themeBadge{display:none!important}
@@ -21235,7 +21238,7 @@ done
   /* Kopru: CSP (KeeneticOS 5.2+) 8088'e izin vermezse panel, Keenetic'in kendi
      /rci/exec kanalindan okunur ve ayni sayfada acilir. Panel kisitli cercevede (sandbox)
      calisir; Keenetic oturumuna erisemez, yalniz asagidaki rpc() isteklerini gonderebilir. */
-  var jobs=[],busy=false,html='';
+  var jobs=[],busy=false,html='',tries=0;
   function wait(ms){return new Promise(function(ok){setTimeout(ok,ms);});}
   function rci(body){
     return fetch('/rci/exec',body?{method:'POST',credentials:'same-origin',
@@ -21364,19 +21367,25 @@ done
   }
   function note(t){
     return '<body style="margin:0;font:14px Roboto,sans-serif;padding:40px;text-align:center;'+
-      (theme==='dark'?'background:#0b1220;color:#e7eefc':'background:#f0f4fa;color:#1a2340')+'">'+t+'</body>';
+      (theme==='dark'?'background:#1b2434;color:#e7eefc':'background:#edeef0;color:#1a2340')+'">'+t+'</body>';
   }
   function bridge(fr){
     fr.setAttribute('sandbox','allow-scripts allow-modals allow-forms allow-popups allow-popups-to-escape-sandbox');
-    fr.srcdoc=note(en?'Loading...':'Y&#252;kleniyor...');
-    (html?Promise.resolve(html):call('html')).then(function(t){
-      if(t.indexOf('kzm2Args')<0)throw new Error('panel');
-      html=t;
-      if(fr!==frame)return;
+    function show(){
       theme=uiTheme();
-      fr.srcdoc=t.replace('<head>',function(m){
+      fr.srcdoc=html.replace('<head>',function(m){
         return m+'<script>('+shim+')('+JSON.stringify(view)+',"?theme='+theme+'")<\/script>';
       });
+      setTimeout(function(){if(fr===frame&&!ready&&tries<3){tries++;reopen(view);}},3000);
+    }
+    /* Art arda iki srcdoc verilirse tarayici bazen ikisini de yuklemez, sayfa bos kalir:
+       panel elimizdeyse "Yukleniyor" yazisi gosterilmez */
+    if(html){show();return;}
+    fr.srcdoc=note(en?'Loading...':'Y&#252;kleniyor...');
+    call('html').then(function(t){
+      if(t.indexOf('kzm2Args')<0)throw new Error('panel');
+      html=t;
+      if(fr===frame)show();
     }).catch(function(e){
       if(fr!==frame)return;
       fr.srcdoc=note((en?'The panel could not be opened here.':'Panel burada a&#231;&#305;lamad&#305;.')+
@@ -21392,18 +21401,21 @@ done
     saved=[];
     mark();
   }
+  /* Bos kalan cerceveyi atip yenisini acar */
+  function reopen(k){closePanel();openPanel(k);}
   function openPanel(k){
     if(location.protocol==='https:'){window.open(panelUrl(k),'_blank','noopener');return;}
     view=k;
     if(frame){
       if(ready)frame.contentWindow.postMessage({kzm2View:k},'*');
       else if(!blocked)frame.src=panelUrl(k,theme);
+      else if(html){reopen(k);return;}
     }else{
       theme=uiTheme();
       frame=document.createElement('iframe');
       if(!blocked)frame.src=panelUrl(k,theme);
       frame.title='KZM2';
-      frame.style.cssText='position:fixed;border:0;z-index:141;background:var(--background,#0b1220)';
+      frame.style.cssText='position:fixed;border:0;z-index:141;background:var(--dashboard-background,#1b2434)';
       if(!place()){frame=null;window.open(panelUrl(k),'_blank','noopener');return;}
       path=location.pathname;
       saved=qa('ndw-menu .page-link__link--active');
@@ -21419,10 +21431,8 @@ done
   /* 8088 cercevesi acilmadiysa (CSP, eklenti, kapali port) paneli kopruyle ac */
   function toBridge(fr){
     if(fr!==frame||ready||blocked)return;
-    var k=view;
     blocked=true;
-    closePanel();
-    openPanel(k);
+    reopen(view);
   }
   function labels(){
     qa('a',sec).forEach(function(a,i){a.firstChild.innerHTML=NAV[i][en?2:1];});
@@ -21490,7 +21500,7 @@ done
       return;
     }
     if(!m)return;
-    ready=true;
+    ready=true;tries=0;
     if(NAV.some(function(n){return n[0]===m.view;}))view=m.view;
     if(en!==!!m.en){en=!!m.en;labels();}
     mark();
